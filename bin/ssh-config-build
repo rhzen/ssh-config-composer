@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=lib/compose.sh
+source "$ROOT_DIR/lib/compose.sh"
+
+usage() {
+  cat <<'USAGE'
+usage: ssh-config-build [options]
+
+  --config PATH        TOML manifest (default: config/hosts.toml)
+  --fragment-dir DIR   fragment directory (default: config/fragments)
+  --output PATH        override manifest output path
+  --dry-run            print composed config to stdout
+  --check              exit 1 when output is stale
+  --help               show this help
+USAGE
+}
+
+CONFIG="$ROOT_DIR/config/hosts.toml"
+FRAGMENT_DIR="$ROOT_DIR/config/fragments"
+OUTPUT=""
+DRY_RUN=0
+CHECK=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --config)
+      [[ $# -ge 2 ]] || { usage >&2; exit 2; }
+      CONFIG="$2"
+      shift 2
+      ;;
+    --fragment-dir)
+      [[ $# -ge 2 ]] || { usage >&2; exit 2; }
+      FRAGMENT_DIR="$2"
+      shift 2
+      ;;
+    --output)
+      [[ $# -ge 2 ]] || { usage >&2; exit 2; }
+      OUTPUT="$2"
+      shift 2
+      ;;
+    --dry-run)
+      DRY_RUN=1
+      shift
+      ;;
+    --check)
+      CHECK=1
+      shift
+      ;;
+    --help)
+      usage
+      exit 0
+      ;;
+    *)
+      printf 'unknown option: %s\n' "$1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ $DRY_RUN -eq 1 && $CHECK -eq 1 ]]; then
+  printf 'choose either --dry-run or --check\n' >&2
+  exit 2
+fi
+
+toml_parse "$CONFIG" || exit 2
+
+if [[ -z "$OUTPUT" ]]; then
+  OUTPUT="${CONFIG_OUTPUT:-ssh_config.generated}"
+fi
+
+if [[ $DRY_RUN -eq 1 ]]; then
+  compose_config "$FRAGMENT_DIR" "$CONFIG_HEADER" || exit 1
+  exit 0
+fi
+
+tmp="$(mktemp "${TMPDIR:-/tmp}/ssh-config-build.XXXXXX")"
+trap 'rm -f "$tmp"' EXIT
+
+if ! compose_config "$FRAGMENT_DIR" "$CONFIG_HEADER" > "$tmp"; then
+  exit 1
+fi
+
+if [[ $CHECK -eq 1 ]]; then
+  if [[ -f "$OUTPUT" ]] && cmp -s "$tmp" "$OUTPUT"; then
+    printf 'output is current: %s\n' "$OUTPUT"
+    exit 0
+  fi
+  printf 'output is stale: %s\n' "$OUTPUT" >&2
+  exit 1
+fi
+
+mkdir -p "$(dirname "$OUTPUT")"
+mv "$tmp" "$OUTPUT"
+trap - EXIT
+printf 'wrote %s\n' "$OUTPUT"
