@@ -88,4 +88,9 @@ if "$BUILD" --config "$TMP_DIR/hosts.toml" --fragment-dir "$TMP_DIR/fragments" -
 fi
 mv "$TMP_DIR/10-work.conf" "$TMP_DIR/fragments/10-work.conf"
 
+if "$BUILD" --config "$TMP_DIR/missing.toml" --fragment-dir "$TMP_DIR/fragments" --output "$TMP_DIR/out/missing.conf" >/dev/null 2>&1; then
+  fail "missing manifest should fail"
+fi
+[[ ! -e "$TMP_DIR/out/missing.conf" ]] || fail "missing manifest wrote output"
+
 printf 'ok\n'
